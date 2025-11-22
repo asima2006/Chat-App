@@ -21,24 +21,39 @@ export const initializeSocket = (httpServer: HTTPServer) => {
     },
   });
 
-  io.use(async (socket: AuthenticatedSocket, next) => {
+  io.use((socket: AuthenticatedSocket, next) => {
     try {
       const rawCookie = socket.handshake.headers.cookie;
 
-      if (!rawCookie) return next(new Error("Unauthorized"));
+      if (!rawCookie) {
+        return next(new Error("Unauthorized"));
+      }
 
-      const token = rawCookie?.split("=")?.[1]?.trim();
-      if (!token) return next(new Error("Unauthorized"));
+      // Parse cookies from the raw header, e.g. "accessToken=...; other=value"
+      const cookies = Object.fromEntries(
+        rawCookie.split(";").map((pair) => {
+          const [name, ...rest] = pair.split("=");
+          return [name.trim(), rest.join("=").trim()];
+        })
+      );
+
+      const token = cookies["accessToken"];
+      if (!token) {
+        return next(new Error("Unauthorized"));
+      }
 
       const decodedToken = jwt.verify(token, Env.JWT_SECRET) as {
         userId: string;
       };
-      if (!decodedToken) return next(new Error("Unauthorized"));
+
+      if (!decodedToken?.userId) {
+        return next(new Error("Unauthorized"));
+      }
 
       socket.userId = decodedToken.userId;
-      next();
+      return next();
     } catch (error) {
-      next(new Error("Internal server error"));
+      return next(new Error("Internal server error"));
     }
   });
 
@@ -78,6 +93,27 @@ export const initializeSocket = (httpServer: HTTPServer) => {
       if (chatId) {
         socket.leave(`chat:${chatId}`);
         console.log(`User ${userId} left room chat:${chatId}`);
+      }
+    });
+
+    // Channel subscription events
+    socket.on(
+      "channel:subscribe",
+      async (channelId: string, callback?: (err?: string) => void) => {
+        try {
+          socket.join(`channel:${channelId}`);
+          console.log(`User ${userId} subscribed to channel:${channelId}`);
+          callback?.();
+        } catch (error) {
+          callback?.("Error subscribing to channel");
+        }
+      }
+    );
+
+    socket.on("channel:unsubscribe", (channelId: string) => {
+      if (channelId) {
+        socket.leave(`channel:${channelId}`);
+        console.log(`User ${userId} unsubscribed from channel:${channelId}`);
       }
     });
 
@@ -128,6 +164,9 @@ export const emitNewMessageToChatRoom = (
   } else {
     io.to(`chat:${chatId}`).emit("message:new", message);
   }
+
+  // Also emit to all participants' personal rooms so their list updates
+  // This will be handled by emitLastMessageToParticipants
 };
 
 export const emitLastMessageToParticipants = (
@@ -140,5 +179,25 @@ export const emitLastMessageToParticipants = (
 
   for (const participantId of participantIds) {
     io.to(`user:${participantId}`).emit("chat:update", payload);
+    // Also emit message:new event so the list can update unread count
+    io.to(`user:${participantId}`).emit("message:new", { chatId });
   }
+};
+
+export const emitChannelSubscriberUpdate = (
+  channelId: string,
+  event: "subscriber:joined" | "subscriber:left",
+  userId: string
+) => {
+  const io = getIO();
+  io.to(`channel:${channelId}`).emit(event, { userId, channelId });
+};
+
+export const emitChannelAdminUpdate = (
+  channelId: string,
+  event: "admin:added" | "admin:removed",
+  userId: string
+) => {
+  const io = getIO();
+  io.to(`channel:${channelId}`).emit(event, { userId, channelId });
 };

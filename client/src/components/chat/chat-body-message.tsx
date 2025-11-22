@@ -1,18 +1,48 @@
-import { memo } from "react";
+import { memo, useState, useEffect } from "react";
 import { useAuth } from "@/hooks/use-auth";
+import { useSettings } from "@/hooks/use-settings";
+import { useSavedMessages } from "@/hooks/use-saved-messages";
 import { cn } from "@/lib/utils";
 import type { MessageType } from "@/types/chat.type";
 import AvatarWithBadge from "../avatar-with-badge";
 import { formatChatTime } from "@/lib/helper";
 import { Button } from "../ui/button";
-import { ReplyIcon } from "lucide-react";
+import { ReplyIcon, BookmarkIcon } from "lucide-react";
+import ImageViewerDialog from "./image-viewer-dialog";
+import { toast } from "sonner";
 
 interface Props {
   message: MessageType;
   onReply: (message: MessageType) => void;
+  chatId?: string;
+  chatName?: string;
 }
-const ChatMessageBody = memo(({ message, onReply }: Props) => {
+const ChatMessageBody = memo(({ message, onReply, chatId, chatName }: Props) => {
   const { user } = useAuth();
+  const { autoDownloadPhotos } = useSettings();
+  const { saveMessage, unsaveMessage, isMessageSaved } = useSavedMessages();
+  const [showImageViewer, setShowImageViewer] = useState(false);
+  const [isImageLoaded, setIsImageLoaded] = useState(false);
+
+  useEffect(() => {
+    if (autoDownloadPhotos) {
+      setIsImageLoaded(true);
+    } else {
+      setIsImageLoaded(false);
+    }
+  }, [autoDownloadPhotos]);
+
+  const isSaved = isMessageSaved(message._id);
+
+  const handleToggleSave = () => {
+    if (isSaved) {
+      unsaveMessage(message._id);
+      toast.success("Message removed from saved");
+    } else {
+      saveMessage(message, chatId, chatName);
+      toast.success("Message saved successfully");
+    }
+  };
 
   const userId = user?._id || null;
   const isCurrentUser = message.sender?._id === userId;
@@ -34,7 +64,7 @@ const ChatMessageBody = memo(({ message, onReply }: Props) => {
   );
 
   const messageClass = cn(
-    "min-w-[200px] px-3 py-2 text-sm break-words shadow-sm",
+    "px-3 py-2 text-sm break-words shadow-sm",
     isCurrentUser
       ? "bg-accent dark:bg-primary/40 rounded-tr-xl rounded-l-xl"
       : "bg-[#F5F5F5] dark:bg-accent rounded-bl-xl rounded-r-xl"
@@ -90,33 +120,67 @@ const ChatMessageBody = memo(({ message, onReply }: Props) => {
             )}
 
             {message?.image && (
-              <img
-                src={message?.image || ""}
-                alt=""
-                className="rounded-lg max-w-xs"
-              />
+              <div className="mt-1">
+                {!autoDownloadPhotos && !isImageLoaded ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="text-xs flex items-center gap-2"
+                    onClick={() => setIsImageLoaded(true)}
+                  >
+                    <span role="img" aria-hidden="true">
+                      📷
+                    </span>
+                    <span>Load photo</span>
+                  </Button>
+                ) : (
+                  <img
+                    src={message.image}
+                    alt=""
+                    className="rounded-lg max-w-xs cursor-pointer hover:opacity-90 transition-opacity"
+                    onClick={() => setShowImageViewer(true)}
+                  />
+                )}
+              </div>
             )}
 
             {message.content && <p>{message.content}</p>}
           </div>
 
-          {/* {Reply Icon Button} */}
-          <Button
-            variant="outline"
-            size="icon"
-            onClick={() => onReply(message)}
-            className="flex opacity-0 group-hover:opacity-100
-            transition-opacity rounded-full !size-8
-            "
-          >
-            <ReplyIcon
-              size={16}
-              className={cn(
-                "text-gray-500 dark:text-white !stroke-[1.9]",
-                isCurrentUser && "scale-x-[-1]"
-              )}
-            />
-          </Button>
+          {/* Action Buttons */}
+          <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+            <Button
+              variant="outline"
+              size="icon"
+              onClick={handleToggleSave}
+              className="rounded-full !size-8"
+              title={isSaved ? "Remove from saved" : "Save message"}
+            >
+              <BookmarkIcon
+                size={16}
+                className={cn(
+                  "text-gray-500 dark:text-white !stroke-[1.9]",
+                  isSaved && "fill-current text-primary"
+                )}
+              />
+            </Button>
+            <Button
+              variant="outline"
+              size="icon"
+              onClick={() => onReply(message)}
+              className="rounded-full !size-8"
+              title="Reply to message"
+            >
+              <ReplyIcon
+                size={16}
+                className={cn(
+                  "text-gray-500 dark:text-white !stroke-[1.9]",
+                  isCurrentUser && "scale-x-[-1]"
+                )}
+              />
+            </Button>
+          </div>
         </div>
 
         {message.status && (
@@ -128,6 +192,14 @@ const ChatMessageBody = memo(({ message, onReply }: Props) => {
           </span>
         )}
       </div>
+
+      {/* Image Viewer Dialog */}
+      {showImageViewer && message?.image && (
+        <ImageViewerDialog 
+          imageUrl={message.image} 
+          onClose={() => setShowImageViewer(false)} 
+        />
+      )}
     </div>
   );
 });
